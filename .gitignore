@@ -1,0 +1,14 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+
+data/
+.runtime/
+
+frontend/node_modules/
+frontend/dist/
+
+models/**/*.onnx
+models/**/*.pt
+models/**/*.bin

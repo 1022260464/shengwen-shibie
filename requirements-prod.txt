@@ -1,0 +1,5 @@
+-r requirements.txt
+
+openai-whisper>=20250625
+git+https://github.com/wenet-e2e/wespeaker.git
+edge-tts>=7.0.0

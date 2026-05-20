@@ -1,0 +1,11 @@
+fastapi>=0.110
+uvicorn[standard]>=0.27
+python-multipart>=0.0.9
+numpy>=1.24
+imageio-ffmpeg>=0.6.0
+python-dotenv>=1.0.1
+
+# Optional production backends:
+# openai-whisper>=20231117
+# git+https://github.com/wenet-e2e/wespeaker.git
+# edge-tts>=7.0.0
