@@ -241,6 +241,49 @@ voiceprint.voiceprint_templates_simulation
 python scripts/simulate_pgvector_100k.py --reset --users 100000 --with-hnsw
 ```
 
+扩容到 100 万数据，并在终端打印进度：
+
+```powershell
+python scripts\simulate_pgvector_100k.py `
+  --users 1000000 `
+  --append-missing `
+  --skip-btree-index `
+  --batch-size 5000 `
+  --lookup-queries 5000 `
+  --topk-queries 50 `
+  --with-hnsw `
+  --print-samples 10
+```
+
+扩容到 1000 万数据会非常耗时，建议单独长时间运行，并先确认磁盘和数据库资源：
+
+```powershell
+python scripts\simulate_pgvector_100k.py `
+  --users 10000000 `
+  --append-missing `
+  --skip-btree-index `
+  --batch-size 10000 `
+  --lookup-queries 10000 `
+  --topk-queries 100 `
+  --with-hnsw `
+  --print-samples 10
+```
+
+插入进度会打印：
+
+```text
+seed_start current_rows=123456, target_users=1000000, need_insert=876544, batch_size=5000
+seeded=173456/1000000, inserted=50000/876544, progress=5.70%, speed=1234.5 rows/s, elapsed=40s, eta=11m09s
+```
+
+如果卡在 `ensure_table_start` 或 DBeaver 里看到 `CREATE INDEX ... idx_voiceprint_templates_simulation_active_user` 等 relation lock，通常是已有插入事务和建索引互相等待。扩容已有模拟表时可以加：
+
+```powershell
+--skip-btree-index
+```
+
+因为这张模拟表的 `user_id` 唯一约束已经会生成索引，扩容时不必反复确认额外的 partial index。
+
 如果数据已经插入过，只想重复测试查询：
 
 ```powershell

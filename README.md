@@ -4,7 +4,7 @@
 
 文档总入口：
 
-- [docs/index.md](docs/index.md)
+- [`docs/index.md`（文档总入口）](docs/index.md)
 
 ## 项目一：纯声纹识别服务
 
@@ -26,13 +26,14 @@
 
 文档：
 
-- [纯声纹项目说明](docs/voice_only_camplus_project.md)
-- [纯声纹接口文档](docs/voice_only_camplus_api.md)
-- [纯声纹运维说明](docs/voice_only_camplus_operations.md)
-- [纯声纹数据库说明](docs/voice_only_camplus_database.md)
-- [10 万用户 pgvector 测试报告](docs/voice_only_camplus_pgvector_100k_test_report.md)
-- [纯声纹建表脚本](docs/postgresql_pgvector_voice_only_camplus.sql)
-- [声纹模型选型参考](docs/voiceprint_model_reference.md)
+- [`voice_only_camplus_project.md`（纯声纹项目说明）](docs/voice_only_camplus_project.md)
+- [`voice_only_camplus_api.md`（纯声纹接口文档）](docs/voice_only_camplus_api.md)
+- [`voice_only_camplus_operations.md`（纯声纹运维说明）](docs/voice_only_camplus_operations.md)
+- [`voice_only_camplus_database.md`（纯声纹数据库说明）](docs/voice_only_camplus_database.md)
+- [`voice_only_camplus_pgvector_100k_test_report.md`（10 万用户 pgvector 测试报告）](docs/voice_only_camplus_pgvector_100k_test_report.md)
+- [`voice_only_camplus_pgvector_1m_lookup_test_report.md`（100 万用户 pgvector 1:1 查询测试报告）](docs/voice_only_camplus_pgvector_1m_lookup_test_report.md)
+- [`postgresql_pgvector_voice_only_camplus.sql`（纯声纹建表脚本）](docs/postgresql_pgvector_voice_only_camplus.sql)
+- [`voiceprint_model_reference.md`（声纹模型选型参考）](docs/voiceprint_model_reference.md)
 
 ## 项目二：完整挑战验证服务
 
@@ -57,10 +58,10 @@
 
 文档：
 
-- [完整挑战项目说明](docs/full_challenge_project.md)
-- [完整挑战接口文档](docs/full_challenge_api.md)
-- [完整挑战运维说明](docs/full_challenge_operations.md)
-- [完整挑战建表脚本](docs/postgresql_pgvector.sql)
+- [`full_challenge_project.md`（完整挑战项目说明）](docs/full_challenge_project.md)
+- [`full_challenge_api.md`（完整挑战接口文档）](docs/full_challenge_api.md)
+- [`full_challenge_operations.md`（完整挑战运维说明）](docs/full_challenge_operations.md)
+- [`postgresql_pgvector.sql`（完整挑战建表脚本）](docs/postgresql_pgvector.sql)
 
 ## 快速选择
 
