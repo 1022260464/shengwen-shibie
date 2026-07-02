@@ -2,6 +2,7 @@ import type {
   ChallengeResponse,
   EnrollResponse,
   HealthResponse,
+  TopkCheckResponse,
   TtsResponse,
   VerifyResponse,
 } from '../types'
@@ -45,10 +46,15 @@ export function useVoiceprintApi() {
     return readJson<TtsResponse>(response)
   }
 
-  async function enroll(userId: string, audio: File) {
+  async function enroll(userId: string, audio: File): Promise<EnrollResponse>
+  async function enroll(userId: string, appid: string, audio: File): Promise<EnrollResponse>
+  async function enroll(userId: string, appidOrAudio: string | File, audio?: File) {
+    const appid = typeof appidOrAudio === 'string' ? appidOrAudio : ''
+    const audioFile = appidOrAudio instanceof File ? appidOrAudio : audio
     const form = new FormData()
     form.append('user_id', userId)
-    form.append('audio', audio)
+    if (appid) form.append('appid', appid)
+    if (audioFile) form.append('audio', audioFile)
 
     const response = await fetch(url('/api/enroll'), {
       method: 'POST',
@@ -70,9 +76,10 @@ export function useVoiceprintApi() {
     return readJson<VerifyResponse>(response)
   }
 
-  async function verifyVoiceOnly(userId: string, audio: File) {
+  async function verifyVoiceOnly(userId: string, appid: string, audio: File) {
     const form = new FormData()
     form.append('user_id', userId)
+    form.append('appid', appid)
     form.append('audio', audio)
 
     const response = await fetch(url('/api/verify'), {
@@ -82,6 +89,19 @@ export function useVoiceprintApi() {
     return readJson<VerifyResponse>(response)
   }
 
+  async function topkCheckVoiceOnly(userId: string, appid: string, audio: File) {
+    const form = new FormData()
+    form.append('user_id', userId)
+    form.append('appid', appid)
+    form.append('audio', audio)
+
+    const response = await fetch(url('/api/topk-check'), {
+      method: 'POST',
+      body: form,
+    })
+    return readJson<TopkCheckResponse>(response)
+  }
+
   return {
     health,
     createChallenge,
@@ -89,5 +109,6 @@ export function useVoiceprintApi() {
     enroll,
     verify,
     verifyVoiceOnly,
+    topkCheckVoiceOnly,
   }
 }

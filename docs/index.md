@@ -23,6 +23,7 @@ voice_only_camplus
 - [`voice_only_camplus_database.md`（纯声纹数据库说明）](voice_only_camplus_database.md)
 - [`voice_only_camplus_pgvector_100k_test_report.md`（10 万用户 pgvector 测试报告）](voice_only_camplus_pgvector_100k_test_report.md)
 - [`voice_only_camplus_pgvector_1m_lookup_test_report.md`（100 万用户 pgvector 1:1 查询测试报告）](voice_only_camplus_pgvector_1m_lookup_test_report.md)
+- [`voice_only_camplus_pgvector_1m_topk_test_guide.md`（100 万用户 pgvector TopK 查重测试说明）](voice_only_camplus_pgvector_1m_topk_test_guide.md)
 - [`postgresql_pgvector_voice_only_camplus.sql`（纯声纹建表脚本）](postgresql_pgvector_voice_only_camplus.sql)
 
 ## 完整挑战验证服务

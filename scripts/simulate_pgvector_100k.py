@@ -23,9 +23,20 @@ def main() -> None:
     parser.add_argument("--users", type=int, default=100_000, help="Number of simulated users.")
     parser.add_argument("--dim", type=int, default=192, help="Embedding dimension.")
     parser.add_argument("--batch-size", type=int, default=1_000, help="Insert batch size.")
-    parser.add_argument("--lookup-queries", type=int, default=1_000, help="1:1 lookup benchmark count.")
-    parser.add_argument("--topk-queries", type=int, default=20, help="Vector TopK benchmark count.")
-    parser.add_argument("--topk", type=int, default=10, help="TopK result count.")
+    parser.add_argument("--lookup-queries", type=int, default=0, help="Optional 1:1 lookup benchmark count.")
+    parser.add_argument("--topk-queries", type=int, default=1_000, help="Vector TopK duplicate-check benchmark count.")
+    parser.add_argument(
+        "--topk",
+        type=int,
+        default=int(os.getenv("VOICE_ONLY_DUPLICATE_TOP_K", "5")),
+        help="TopK result count for duplicate-check search.",
+    )
+    parser.add_argument(
+        "--duplicate-threshold",
+        type=float,
+        default=float(os.getenv("VOICE_ONLY_DUPLICATE_THRESHOLD", "0.82")),
+        help="Similarity threshold for duplicate identity detection.",
+    )
     parser.add_argument(
         "--print-samples",
         type=int,
@@ -52,7 +63,16 @@ def main() -> None:
         action="store_true",
         help="Continue from current row count and insert only missing simulated users up to --users.",
     )
-    parser.add_argument("--with-hnsw", action="store_true", help="Create HNSW index for TopK benchmark.")
+    parser.add_argument(
+        "--with-hnsw",
+        action="store_true",
+        help="Create HNSW index for TopK benchmark. Kept for compatibility; HNSW is enabled by default.",
+    )
+    parser.add_argument(
+        "--skip-hnsw",
+        action="store_true",
+        help="Skip creating the HNSW index. Only use this when intentionally testing sequential vector scan.",
+    )
     parser.add_argument(
         "--rebuild-hnsw",
         action="store_true",
@@ -73,6 +93,10 @@ def main() -> None:
     print(f"schema={schema}")
     print(f"table={schema}.{table}")
     print(f"users={args.users}, dim={args.dim}")
+    print(
+        f"topk={args.topk}, topk_queries={args.topk_queries}, "
+        f"duplicate_threshold={args.duplicate_threshold}"
+    )
 
     with psycopg.connect(dsn) as conn:
         print("connect_done=true", flush=True)
@@ -103,7 +127,7 @@ def main() -> None:
                 batch_size=args.batch_size,
                 seed=args.seed,
             )
-        if args.with_hnsw:
+        if args.with_hnsw or not args.skip_hnsw:
             ensure_hnsw_index(conn, schema=schema, table=table)
         row_count = count_rows(conn, schema=schema, table=table)
         print(f"row_count={row_count}")
@@ -123,6 +147,7 @@ def main() -> None:
             dim=args.dim,
             queries=args.topk_queries,
             topk=args.topk,
+            duplicate_threshold=args.duplicate_threshold,
             print_samples=args.print_samples,
             seed=args.seed,
         )
@@ -326,15 +351,19 @@ def benchmark_topk(
     dim: int,
     queries: int,
     topk: int,
+    duplicate_threshold: float,
     print_samples: int,
     seed: int,
 ) -> None:
     if queries <= 0:
         print("topk_vector_search_ms: skipped")
         return
+    if topk <= 0:
+        raise ValueError("--topk must be > 0 when --topk-queries is enabled")
 
     rng = random.Random(seed + 2000)
     latencies: list[float] = []
+    duplicate_hits = 0
     with conn.cursor() as cur:
         for index in range(queries):
             query_vector = to_pgvector(random_unit_vector(rng, dim))
@@ -349,16 +378,33 @@ def benchmark_topk(
                 """,
                 (query_vector, query_vector, topk),
             )
-            cur.fetchall()
+            rows = cur.fetchall()
             latency_ms = (time.perf_counter() - started) * 1000
             latencies.append(latency_ms)
+            top_score = float(rows[0][1]) if rows else 0.0
+            duplicate_hit = top_score >= duplicate_threshold
+            if duplicate_hit:
+                duplicate_hits += 1
             if index < print_samples:
+                candidates = ",".join(
+                    f"{user_id}:{float(score):.6f}"
+                    for user_id, score in rows
+                )
                 print(
                     f"topk_query index={index + 1} "
                     f"topk={topk} "
-                    f"vector_search_ms={latency_ms:.3f}"
+                    f"vector_search_ms={latency_ms:.3f} "
+                    f"top_score={top_score:.6f} "
+                    f"duplicate_threshold={duplicate_threshold:.6f} "
+                    f"duplicate_hit={str(duplicate_hit).lower()} "
+                    f"candidates=[{candidates}]"
                 )
     print_stats("topk_vector_search_ms", latencies)
+    hit_rate = duplicate_hits / len(latencies) if latencies else 0.0
+    print(
+        f"topk_duplicate_hits: threshold={duplicate_threshold:.6f}, "
+        f"hit_count={duplicate_hits}, query_count={len(latencies)}, hit_rate={hit_rate:.4f}"
+    )
 
 
 def random_unit_vector(rng: random.Random, dim: int) -> list[float]:

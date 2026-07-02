@@ -2,6 +2,7 @@
 import { computed, shallowRef } from 'vue'
 
 const userId = defineModel<string>('userId', { required: true })
+const appid = defineModel<string>('appid', { required: true })
 const consent = defineModel<boolean>('consent', { required: true })
 
 const props = defineProps<{
@@ -18,6 +19,7 @@ const emit = defineEmits<{
   clearSelectedAudio: []
   recordedAudio: [file: File]
   enroll: []
+  topkCheck: []
   verify: []
 }>()
 
@@ -26,7 +28,7 @@ const recorder = shallowRef<MediaRecorder | null>(null)
 const chunks = shallowRef<Blob[]>([])
 
 const activeFileName = computed(() => props.selectedAudio?.name ?? props.recordedAudio?.name ?? '尚未选择音频')
-const canUseAudio = computed(() => Boolean((props.selectedAudio ?? props.recordedAudio) && consent.value))
+const canUseAudio = computed(() => Boolean((props.selectedAudio ?? props.recordedAudio) && consent.value && appid.value.trim()))
 const statusClass = computed(() => ({
   'status-box': true,
   'status-box--ok': props.statusKind === 'ok',
@@ -78,6 +80,11 @@ function stopRecording() {
     </label>
 
     <label class="field">
+      <span class="field__label">AppID</span>
+      <input v-model="appid" class="field__input" type="text" autocomplete="off" />
+    </label>
+
+    <label class="field">
       <span class="field__label">上传音频文件</span>
       <input class="field__file" type="file" accept=".wav,.mp3,.m4a,.webm,audio/*" @change="onFileChange" />
     </label>
@@ -107,6 +114,9 @@ function stopRecording() {
       </button>
       <button class="button" type="button" :disabled="busyAction === 'enroll' || !canUseAudio" @click="emit('enroll')">
         {{ busyAction === 'enroll' ? '注册中...' : '注册声纹' }}
+      </button>
+      <button class="button button--secondary" type="button" :disabled="busyAction === 'topk' || !canUseAudio" @click="emit('topkCheck')">
+        {{ busyAction === 'topk' ? '检验中...' : 'TopK 检验' }}
       </button>
       <button class="button" type="button" :disabled="busyAction === 'verify' || !canUseAudio" @click="emit('verify')">
         {{ busyAction === 'verify' ? '验证中...' : '验证声纹' }}

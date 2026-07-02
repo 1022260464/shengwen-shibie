@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef } from 'vue'
 import { useVoiceprintApi } from '../composables/useVoiceprintApi'
-import type { ApiResult, HealthResponse, VerifyResponse } from '../types'
+import type { ApiResult, HealthResponse, TopkCheckResponse, VerifyResponse } from '../types'
 import ResponsePanel from './voiceprint/ResponsePanel.vue'
 import VoiceOnlyAudioPanel from './voiceonly/VoiceOnlyAudioPanel.vue'
 import VoiceOnlyStatusBar from './voiceonly/VoiceOnlyStatusBar.vue'
@@ -9,6 +9,7 @@ import VoiceOnlyStatusBar from './voiceonly/VoiceOnlyStatusBar.vue'
 const api = useVoiceprintApi()
 
 const userId = shallowRef('user001')
+const appid = shallowRef('voice-demo')
 const health = shallowRef<HealthResponse | null>(null)
 const selectedAudio = shallowRef<File | null>(null)
 const recordedAudio = shallowRef<File | null>(null)
@@ -72,8 +73,24 @@ async function enrollVoiceprint() {
   await runAction(
     'enroll',
     '正在上传音频并注册声纹...',
-    () => api.enroll(userId.value, activeAudio.value!),
+    () => api.enroll(userId.value, appid.value, activeAudio.value!),
     (value) => (value.enrolled ? `声纹注册成功：${value.audio_filename}` : `注册未通过：${value.reasons?.join(', ')}`),
+  )
+}
+
+async function topkCheckVoiceprint() {
+  if (!canSubmitAudio.value || !activeAudio.value) {
+    statusMessage.value = '请先准备音频并勾选用户同意。'
+    statusKind.value = 'fail'
+    return
+  }
+
+  await runAction(
+    'topk',
+    '正在上传音频并进行 TopK 模板检验...',
+    () => api.topkCheckVoiceOnly(userId.value, appid.value, activeAudio.value!),
+    (value: TopkCheckResponse) =>
+      value.passed ? 'TopK 检验通过，未命中疑似重复模板。' : `TopK 检验未通过：${value.reasons.join(', ')}`,
   )
 }
 
@@ -87,7 +104,7 @@ async function verifyVoiceprint() {
   await runAction(
     'verify',
     '正在上传音频并验证声纹...',
-    () => api.verifyVoiceOnly(userId.value, activeAudio.value!),
+    () => api.verifyVoiceOnly(userId.value, appid.value, activeAudio.value!),
     (value: VerifyResponse) =>
       value.passed ? '声纹验证通过。' : `声纹验证未通过：${value.reasons.join(', ')}`,
   )
@@ -109,6 +126,7 @@ async function verifyVoiceprint() {
         <VoiceOnlyAudioPanel
           v-model:consent="consent"
           v-model:user-id="userId"
+          v-model:appid="appid"
           :selected-audio="selectedAudio"
           :recorded-audio="recordedAudio"
           :busy-action="busyAction"
@@ -119,6 +137,7 @@ async function verifyVoiceprint() {
           @clear-selected-audio="selectedAudio = null"
           @recorded-audio="recordedAudio = $event"
           @enroll="enrollVoiceprint"
+          @topk-check="topkCheckVoiceprint"
           @verify="verifyVoiceprint"
         />
       </section>

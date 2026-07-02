@@ -29,16 +29,44 @@ export interface TtsResponse {
 export interface EnrollResponse {
   enrollment_id?: string
   user_id: string
+  appid?: string
   enrolled: boolean
+  duplicate_lookup_ms?: number | null
+  duplicate_threshold?: number
+  duplicate_candidates?: DuplicateCandidate[]
+  duplicate_top_candidates?: DuplicateCandidate[]
   voiceprint_backend: string
   audio_filename: string
   model_audio_filename: string
   reasons?: string[]
 }
 
+export interface DuplicateCandidate {
+  template_id: string | null
+  enrollment_id?: string | null
+  user_id: string
+  voiceprint_score: number
+}
+
+export interface TopkCheckResponse {
+  check_id: string
+  user_id: string
+  appid?: string
+  passed: boolean
+  duplicate_lookup_ms: number | null
+  duplicate_threshold: number
+  duplicate_candidates: DuplicateCandidate[]
+  duplicate_top_candidates: DuplicateCandidate[]
+  voiceprint_backend: string
+  audio_filename: string
+  model_audio_filename: string
+  reasons: string[]
+}
+
 export interface VerifyResponse {
   verification_id: string
   user_id?: string
+  appid?: string
   passed: boolean
   expected_digits?: number[]
   spoken_digits?: number[]
@@ -59,6 +87,7 @@ export type ApiResult =
   | ChallengeResponse
   | TtsResponse
   | EnrollResponse
+  | TopkCheckResponse
   | VerifyResponse
   | string
   | null

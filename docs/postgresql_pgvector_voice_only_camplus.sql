@@ -1,18 +1,21 @@
 -- PostgreSQL + pgvector schema for voice-only CAM++ ONNX backend.
 --
--- CAM++ ONNX 研究模型输出 192 维 speaker embedding，因此这里使用 vector(192)。
--- 如果后续换回 WeSpeaker english，需要改为 vector(256)。
+-- CAM++ ONNX model outputs 192-dimensional speaker embeddings, so this schema
+-- uses vector(192).
 
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE SCHEMA IF NOT EXISTS voiceprint;
 
--- 当前生效声纹模板。
--- 业务模式：每个 user_id 保留一个 active 模板；重复注册会生成新模板并停用旧模板。
+-- Current active voiceprint templates.
+-- Business rule: each user_id has one active template. Re-enrollment creates a
+-- new template and disables the old active template.
 CREATE TABLE IF NOT EXISTS voiceprint.voiceprint_templates (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id TEXT NOT NULL,
+    appid TEXT NOT NULL DEFAULT '',
+    order_id TEXT NOT NULL DEFAULT '',
     embedding vector(192) NOT NULL,
     model_name TEXT NOT NULL DEFAULT 'campplus_onnx',
     embedding_dim INTEGER NOT NULL DEFAULT 192,
@@ -32,16 +35,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_voiceprint_templates_active_user
 CREATE INDEX IF NOT EXISTS idx_voiceprint_templates_user_created
     ON voiceprint.voiceprint_templates (user_id, created_at DESC);
 
--- 1:1 验证按 user_id 查询模板时不依赖 ANN 索引。
--- 如果后续需要做黑名单、重复注册、全库相似声纹检索，再启用 HNSW 索引。
 CREATE INDEX IF NOT EXISTS idx_voiceprint_templates_embedding_hnsw
     ON voiceprint.voiceprint_templates
     USING hnsw (embedding vector_cosine_ops);
 
--- 注册审计。
+-- Enrollment audit records.
+-- Demo logic stores the enrollment embedding here as historical enrollment data.
 CREATE TABLE IF NOT EXISTS voiceprint.voiceprint_enrollments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id TEXT NOT NULL,
+    appid TEXT NOT NULL DEFAULT '',
+    order_id TEXT NOT NULL DEFAULT '',
+    embedding vector(192),
     template_id UUID REFERENCES voiceprint.voiceprint_templates(id) ON DELETE SET NULL,
     enrolled BOOLEAN NOT NULL,
     voiceprint_backend TEXT NOT NULL DEFAULT 'campplus_onnx',
@@ -54,10 +59,12 @@ CREATE TABLE IF NOT EXISTS voiceprint.voiceprint_enrollments (
 CREATE INDEX IF NOT EXISTS idx_voiceprint_enrollments_user_created
     ON voiceprint.voiceprint_enrollments (user_id, created_at DESC);
 
--- 验证审计。
+-- Verification audit records.
 CREATE TABLE IF NOT EXISTS voiceprint.voiceprint_verifications (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id TEXT NOT NULL,
+    appid TEXT NOT NULL DEFAULT '',
+    order_id TEXT NOT NULL DEFAULT '',
     template_id UUID REFERENCES voiceprint.voiceprint_templates(id) ON DELETE SET NULL,
     passed BOOLEAN NOT NULL DEFAULT false,
     voiceprint_match BOOLEAN NOT NULL DEFAULT false,
@@ -79,16 +86,48 @@ CREATE INDEX IF NOT EXISTS idx_voiceprint_verifications_passed_created
 CREATE INDEX IF NOT EXISTS idx_voiceprint_verifications_reasons_gin
     ON voiceprint.voiceprint_verifications USING gin (reasons);
 
--- 查询当前用户声纹相似度。
--- pgvector 的 <=> 是 cosine distance；1 - distance 即 cosine similarity。
+-- Migration for existing databases created from older schema versions.
+ALTER TABLE voiceprint.voiceprint_templates
+    ADD COLUMN IF NOT EXISTS appid TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE voiceprint.voiceprint_templates
+    ADD COLUMN IF NOT EXISTS order_id TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE voiceprint.voiceprint_enrollments
+    ADD COLUMN IF NOT EXISTS appid TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE voiceprint.voiceprint_enrollments
+    ADD COLUMN IF NOT EXISTS order_id TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE voiceprint.voiceprint_enrollments
+    ADD COLUMN IF NOT EXISTS embedding vector(192);
+
+ALTER TABLE voiceprint.voiceprint_enrollments
+    ALTER COLUMN embedding TYPE vector(192)
+    USING embedding::vector(192);
+
+ALTER TABLE voiceprint.voiceprint_verifications
+    ADD COLUMN IF NOT EXISTS appid TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE voiceprint.voiceprint_verifications
+    ADD COLUMN IF NOT EXISTS order_id TEXT NOT NULL DEFAULT '';
+
+-- Recreate the enrollment embedding index after the column has fixed dimensions.
+CREATE INDEX IF NOT EXISTS idx_voiceprint_enrollments_embedding_hnsw
+    ON voiceprint.voiceprint_enrollments
+    USING hnsw (embedding vector_cosine_ops)
+    WHERE embedding IS NOT NULL;
+
+-- Query current user voiceprint similarity.
+-- pgvector <=> is cosine distance; 1 - distance is cosine similarity.
 --
 -- SELECT
 --     id AS template_id,
 --     1 - (embedding <=> $1::vector) AS voiceprint_score
--- FROM voiceprint_templates
+-- FROM voiceprint.voiceprint_templates
 -- WHERE user_id = $2 AND is_active = true;
 
--- 执行后自检：DBeaver 结果集中应能看到 3 张表。
+-- Self-check: DBeaver should show these three tables.
 SELECT table_schema, table_name
 FROM information_schema.tables
 WHERE table_schema = 'voiceprint'

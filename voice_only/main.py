@@ -4,7 +4,7 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,7 +31,8 @@ voiceprint_backend = build_voiceprint(settings)
 
 enroll_dir = settings.data_dir / "audio" / "enroll"
 verify_dir = settings.data_dir / "audio" / "verify"
-for directory in (enroll_dir, verify_dir):
+topk_dir = settings.data_dir / "audio" / "topk"
+for directory in (enroll_dir, verify_dir, topk_dir):
     directory.mkdir(parents=True, exist_ok=True)
 
 
@@ -52,15 +53,77 @@ def health() -> dict[str, Any]:
 @app.post("/api/enroll")
 async def enroll_voiceprint(
     user_id: str = Form(...),
+    appid: Optional[str] = Form(None),
+    app_id: Optional[str] = Form(None),
     audio: UploadFile = File(...),
 ) -> dict[str, Any]:
-    # 入参只保留 user_id + audio。这里不做 ASR、不做 challenge、不关心文本内容。
+    # 纯声纹入参保留业务标识和音频；不做 ASR、不做 challenge、不关心文本内容。
     enrollment_id = uuid.uuid4().hex
     safe_user = _safe_label(user_id)
     if not safe_user:
         raise HTTPException(status_code=400, detail="user_id_required")
+    normalized_appid = _required_business_field(appid or app_id, "appid")
 
     audio_path = await _save_upload(audio, enroll_dir, f"enroll_{safe_user}")
+    reasons = basic_audio_risk_checks(audio_path, settings.max_audio_bytes)
+    model_audio_path: Path | None = None
+    embedding: list[float] | None = None
+
+    if not reasons:
+        try:
+            # 保留原有音频规格化逻辑：统一转 16kHz、单声道、WAV。
+            model_audio_path = convert_to_wav_16k_mono(audio_path)
+            embedding = voiceprint_backend.extract_embedding(model_audio_path)
+        except Exception as exc:
+            failure_reason = "storage_unavailable" if _is_storage_error(exc) else "voiceprint_extract_failed"
+            reasons.append(failure_reason)
+            raise HTTPException(status_code=503 if failure_reason == "storage_unavailable" else 400, detail=failure_reason) from exc
+
+    enrolled = not reasons
+    if enrolled:
+        _try_save_enrollment(
+            enrollment_id=enrollment_id,
+            user_id=user_id,
+            appid=normalized_appid,
+            order_id="",
+            embedding=embedding,
+            enrolled=enrolled,
+            voiceprint_backend=voiceprint_backend.backend_name,
+            audio_filename=audio_path.name,
+            model_audio_filename=model_audio_path.name if model_audio_path else "",
+            reasons=reasons,
+        )
+
+    return {
+        "enrollment_id": enrollment_id,
+        "user_id": user_id,
+        "appid": normalized_appid,
+        "enrolled": enrolled,
+        "duplicate_lookup_ms": None,
+        "duplicate_threshold": settings.voiceprint_duplicate_threshold,
+        "duplicate_candidates": [],
+        "duplicate_top_candidates": [],
+        "voiceprint_backend": voiceprint_backend.backend_name,
+        "audio_filename": audio_path.name,
+        "model_audio_filename": model_audio_path.name if model_audio_path else "",
+        "reasons": reasons,
+    }
+
+
+@app.post("/api/topk-check")
+async def topk_check_voiceprint(
+    user_id: str = Form(...),
+    appid: Optional[str] = Form(None),
+    app_id: Optional[str] = Form(None),
+    audio: UploadFile = File(...),
+) -> dict[str, Any]:
+    check_id = uuid.uuid4().hex
+    safe_user = _safe_label(user_id)
+    if not safe_user:
+        raise HTTPException(status_code=400, detail="user_id_required")
+    normalized_appid = _required_business_field(appid or app_id, "appid")
+
+    audio_path = await _save_upload(audio, topk_dir, f"topk_{safe_user}")
     reasons = basic_audio_risk_checks(audio_path, settings.max_audio_bytes)
     model_audio_path: Path | None = None
     duplicate_lookup_ms: float | None = None
@@ -69,11 +132,10 @@ async def enroll_voiceprint(
 
     if not reasons:
         try:
-            # 保留原有音频规格化逻辑：统一转 16kHz、单声道、WAV。
             model_audio_path = convert_to_wav_16k_mono(audio_path)
             embedding = voiceprint_backend.extract_embedding(model_audio_path)
             duplicate_lookup_started = time.perf_counter()
-            duplicate_candidates = storage.find_similar_voiceprints(
+            raw_candidates = storage.find_similar_templates(
                 embedding=embedding,
                 exclude_user_id=user_id,
                 top_k=settings.voiceprint_duplicate_top_k,
@@ -81,56 +143,28 @@ async def enroll_voiceprint(
             duplicate_lookup_ms = round((time.perf_counter() - duplicate_lookup_started) * 1000, 3)
             duplicate_top_candidates = [
                 _public_duplicate_candidate(candidate)
-                for candidate in duplicate_candidates
+                for candidate in raw_candidates
             ]
             duplicate_candidates = [
                 _public_duplicate_candidate(candidate)
-                for candidate in duplicate_candidates
+                for candidate in raw_candidates
                 if float(candidate["voiceprint_score"]) >= settings.voiceprint_duplicate_threshold
             ]
             print(
-                f"voiceprint_duplicate_lookup_ms={duplicate_lookup_ms} "
+                f"voiceprint_template_topk_lookup_ms={duplicate_lookup_ms} "
                 f"user_id={user_id} candidates={len(duplicate_candidates)}"
             )
             if duplicate_candidates and settings.voiceprint_reject_duplicate:
                 reasons.append("duplicate_voiceprint")
-            else:
-                storage.save_voiceprint(
-                    user_id=user_id,
-                    embedding=embedding,
-                    voiceprint_backend=voiceprint_backend.backend_name,
-                    audio_filename=audio_path.name,
-                    model_audio_filename=model_audio_path.name,
-                )
         except Exception as exc:
             failure_reason = "storage_unavailable" if _is_storage_error(exc) else "voiceprint_extract_failed"
-            reasons.append(failure_reason)
-            _try_save_enrollment(
-                enrollment_id=enrollment_id,
-                user_id=user_id,
-                enrolled=False,
-                voiceprint_backend=voiceprint_backend.backend_name,
-                audio_filename=audio_path.name,
-                model_audio_filename=model_audio_path.name if model_audio_path else "",
-                reasons=reasons,
-            )
             raise HTTPException(status_code=503 if failure_reason == "storage_unavailable" else 400, detail=failure_reason) from exc
 
-    enrolled = not reasons
-    _try_save_enrollment(
-        enrollment_id=enrollment_id,
-        user_id=user_id,
-        enrolled=enrolled,
-        voiceprint_backend=voiceprint_backend.backend_name,
-        audio_filename=audio_path.name,
-        model_audio_filename=model_audio_path.name if model_audio_path else "",
-        reasons=reasons,
-    )
-
     return {
-        "enrollment_id": enrollment_id,
+        "check_id": check_id,
         "user_id": user_id,
-        "enrolled": enrolled,
+        "appid": normalized_appid,
+        "passed": not reasons,
         "duplicate_lookup_ms": duplicate_lookup_ms,
         "duplicate_threshold": settings.voiceprint_duplicate_threshold,
         "duplicate_candidates": duplicate_candidates,
@@ -145,6 +179,8 @@ async def enroll_voiceprint(
 @app.post("/api/verify")
 async def verify_voiceprint(
     user_id: str = Form(...),
+    appid: Optional[str] = Form(None),
+    app_id: Optional[str] = Form(None),
     audio: UploadFile = File(...),
 ) -> dict[str, Any]:
     # 验证只做 1:1 声纹比对：当前音频 embedding vs user_id 已注册 embedding。
@@ -152,6 +188,7 @@ async def verify_voiceprint(
     safe_user = _safe_label(user_id)
     if not safe_user:
         raise HTTPException(status_code=400, detail="user_id_required")
+    normalized_appid = _required_business_field(appid or app_id, "appid")
 
     reasons: list[str] = []
     db_lookup_ms: float | None = None
@@ -188,6 +225,8 @@ async def verify_voiceprint(
     _try_save_verification(
         verification_id=verification_id,
         user_id=user_id,
+        appid=normalized_appid,
+        order_id="",
         passed=passed,
         voiceprint_match=voiceprint_match,
         voiceprint_score=voiceprint_score,
@@ -201,6 +240,7 @@ async def verify_voiceprint(
     return {
         "verification_id": verification_id,
         "user_id": user_id,
+        "appid": normalized_appid,
         "passed": passed,
         "db_lookup_ms": db_lookup_ms,
         "voiceprint_match": voiceprint_match,
@@ -225,9 +265,17 @@ def _safe_label(value: str) -> str:
     return cleaned[:80]
 
 
+def _required_business_field(value: Optional[str], field_name: str) -> str:
+    normalized = (value or "").strip()
+    if not normalized:
+        raise HTTPException(status_code=400, detail=f"{field_name}_required")
+    return normalized
+
+
 def _public_duplicate_candidate(candidate: dict[str, Any]) -> dict[str, Any]:
     return {
         "template_id": str(candidate.get("template_id", "")) if candidate.get("template_id") else None,
+        "enrollment_id": str(candidate.get("enrollment_id", "")) if candidate.get("enrollment_id") else None,
         "user_id": candidate.get("user_id"),
         "voiceprint_score": round(float(candidate.get("voiceprint_score", 0.0)), 6),
     }

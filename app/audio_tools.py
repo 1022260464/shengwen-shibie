@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,12 +18,15 @@ def ensure_ffmpeg_on_path() -> None:
     if not ffmpeg.exists():
         return
 
-    if ffmpeg.name.lower() != "ffmpeg.exe":
+    expected_name = "ffmpeg.exe" if platform.system().lower() == "windows" else "ffmpeg"
+    if ffmpeg.name.lower() != expected_name:
         runtime_dir = Path(__file__).resolve().parents[1] / ".runtime"
         runtime_dir.mkdir(parents=True, exist_ok=True)
-        shim = runtime_dir / "ffmpeg.exe"
+        shim = runtime_dir / expected_name
         if not shim.exists():
             shutil.copy2(ffmpeg, shim)
+            if expected_name == "ffmpeg":
+                shim.chmod(0o755)
         ffmpeg = shim
 
     path = os.environ.get("PATH", "")

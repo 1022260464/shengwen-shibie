@@ -9,6 +9,54 @@
 - 明确本次未测试全库向量 TopK 查重能力。
 - 说明 `--skip-btree-index` 参数的实际含义，避免误解为完全无索引测试。
 
+## 重要修正：主业务应测试 TopK 查重
+
+本报告里的已完成测试只覆盖了 `user_id` 精确查询，不能代表当前主业务。
+
+当前纯声纹注册主业务是：
+
+```text
+新音频 -> CAM++ 提取 192 维声纹向量
+-> 使用该声纹向量在全库 active 模板里做 TopK 相似搜索
+-> 返回相似 user_id 和 voiceprint_score
+-> 如果最高分 >= VOICE_ONLY_DUPLICATE_THRESHOLD，认为疑似同一真实人重复注册
+```
+
+因此 100 万用户规模下应重新执行 TopK 查重测试。
+
+当前脚本已经调整为默认执行 TopK 查重：
+
+```powershell
+python scripts\simulate_pgvector_100k.py `
+  --users 1000000 `
+  --skip-seed `
+  --lookup-queries 0 `
+  --topk-queries 5000 `
+  --topk 5 `
+  --duplicate-threshold 0.82 `
+  --print-samples 10 `
+  --lock-timeout-ms 10000
+```
+
+说明：
+
+- `--skip-seed`：复用已经写入的 100 万行数据，不重新插入。
+- `--lookup-queries 0`：不再测试 1:1 `user_id` 查询。
+- `--topk-queries 5000`：执行 5000 次全库向量 TopK 查询。
+- `--topk 5`：返回最相似的 5 个候选，对应 `VOICE_ONLY_DUPLICATE_TOP_K=5`。
+- `--duplicate-threshold 0.82`：对应 `VOICE_ONLY_DUPLICATE_THRESHOLD=0.82`。
+- 默认会确保 HNSW 索引存在；如果故意测试无 HNSW 的全库扫描，才加 `--skip-hnsw`。
+
+样例输出会包含：
+
+```text
+topk_query index=1 topk=5 vector_search_ms=... top_score=... duplicate_threshold=0.820000 duplicate_hit=false candidates=[sim-user-xxxxxx:0.xxxxxx,...]
+topk_vector_search_ms: count=5000, avg=..., p50=..., p95=..., p99=..., max=...
+topk_duplicate_hits: threshold=0.820000, hit_count=..., query_count=5000, hit_rate=...
+```
+
+其中 `candidates` 就是本次声纹向量查到的相似用户 id 和相似度分数。
+
 ## 1. 测试环境
 
 数据库：

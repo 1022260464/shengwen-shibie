@@ -5,9 +5,9 @@ export default defineConfig({
   plugins: [vue()],
   server: {
     proxy: {
-      '/api': 'http://127.0.0.1:8000',
-      '/health': 'http://127.0.0.1:8000',
-      '/media': 'http://127.0.0.1:8000',
+      '/api': 'http://192.168.2.113:8787',
+      '/health': 'http://192.168.2.113:8787',
+      '/media': 'http://192.168.2.113:8787',
     },
   },
 })

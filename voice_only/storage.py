@@ -14,6 +14,8 @@ class VoiceOnlyStorageBackend(Protocol):
     def save_voiceprint(
         self,
         user_id: str,
+        appid: str,
+        order_id: str,
         embedding: list[float],
         voiceprint_backend: str,
         audio_filename: str,
@@ -32,10 +34,21 @@ class VoiceOnlyStorageBackend(Protocol):
     ) -> list[dict[str, Any]]:
         ...
 
+    def find_similar_templates(
+        self,
+        embedding: list[float],
+        exclude_user_id: str,
+        top_k: int,
+    ) -> list[dict[str, Any]]:
+        ...
+
     def save_enrollment(
         self,
         enrollment_id: str,
         user_id: str,
+        appid: str,
+        order_id: str,
+        embedding: list[float] | None,
         enrolled: bool,
         voiceprint_backend: str,
         audio_filename: str,
@@ -48,6 +61,8 @@ class VoiceOnlyStorageBackend(Protocol):
         self,
         verification_id: str,
         user_id: str,
+        appid: str,
+        order_id: str,
         passed: bool,
         voiceprint_match: bool,
         voiceprint_score: float | None,
@@ -70,6 +85,8 @@ class VoiceOnlyStorage:
     def save_voiceprint(
         self,
         user_id: str,
+        appid: str,
+        order_id: str,
         embedding: list[float],
         voiceprint_backend: str,
         audio_filename: str,
@@ -80,11 +97,13 @@ class VoiceOnlyStorage:
             conn.execute(
                 """
                 INSERT INTO voiceprints (
-                    user_id, embedding_json, voiceprint_backend,
+                    user_id, appid, order_id, embedding_json, voiceprint_backend,
                     audio_filename, model_audio_filename, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
+                    appid = excluded.appid,
+                    order_id = excluded.order_id,
                     embedding_json = excluded.embedding_json,
                     voiceprint_backend = excluded.voiceprint_backend,
                     audio_filename = excluded.audio_filename,
@@ -93,6 +112,8 @@ class VoiceOnlyStorage:
                 """,
                 (
                     user_id,
+                    appid,
+                    order_id,
                     json.dumps(embedding),
                     voiceprint_backend,
                     audio_filename,
@@ -123,6 +144,34 @@ class VoiceOnlyStorage:
     ) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
+                "SELECT * FROM enrollments WHERE user_id <> ? AND embedding_json IS NOT NULL",
+                (exclude_user_id,),
+            ).fetchall()
+
+        candidates: list[dict[str, Any]] = []
+        for row in rows:
+            data = dict(row)
+            registered_embedding = list(json.loads(data.pop("embedding_json")))
+            candidates.append(
+                {
+                    "template_id": None,
+                    "enrollment_id": data["id"],
+                    "user_id": data["user_id"],
+                    "voiceprint_score": _cosine_similarity(registered_embedding, embedding),
+                }
+            )
+
+        candidates.sort(key=lambda item: item["voiceprint_score"], reverse=True)
+        return candidates[:top_k]
+
+    def find_similar_templates(
+        self,
+        embedding: list[float],
+        exclude_user_id: str,
+        top_k: int,
+    ) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
                 "SELECT * FROM voiceprints WHERE user_id <> ?",
                 (exclude_user_id,),
             ).fetchall()
@@ -134,6 +183,7 @@ class VoiceOnlyStorage:
             candidates.append(
                 {
                     "template_id": None,
+                    "enrollment_id": None,
                     "user_id": data["user_id"],
                     "voiceprint_score": _cosine_similarity(registered_embedding, embedding),
                 }
@@ -146,6 +196,9 @@ class VoiceOnlyStorage:
         self,
         enrollment_id: str,
         user_id: str,
+        appid: str,
+        order_id: str,
+        embedding: list[float] | None,
         enrolled: bool,
         voiceprint_backend: str,
         audio_filename: str,
@@ -156,14 +209,17 @@ class VoiceOnlyStorage:
             conn.execute(
                 """
                 INSERT INTO enrollments (
-                    id, user_id, enrolled, voiceprint_backend,
+                    id, user_id, appid, order_id, embedding_json, enrolled, voiceprint_backend,
                     audio_filename, model_audio_filename, reasons_json, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     enrollment_id,
                     user_id,
+                    appid,
+                    order_id,
+                    json.dumps(embedding) if embedding is not None else None,
                     int(enrolled),
                     voiceprint_backend,
                     audio_filename,
@@ -177,6 +233,8 @@ class VoiceOnlyStorage:
         self,
         verification_id: str,
         user_id: str,
+        appid: str,
+        order_id: str,
         passed: bool,
         voiceprint_match: bool,
         voiceprint_score: float | None,
@@ -190,15 +248,17 @@ class VoiceOnlyStorage:
             conn.execute(
                 """
                 INSERT INTO verifications (
-                    id, user_id, passed, voiceprint_match, voiceprint_score, voiceprint_threshold,
+                    id, user_id, appid, order_id, passed, voiceprint_match, voiceprint_score, voiceprint_threshold,
                     voiceprint_backend, audio_filename, model_audio_filename,
                     reasons_json, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     verification_id,
                     user_id,
+                    appid,
+                    order_id,
                     int(passed),
                     int(voiceprint_match),
                     voiceprint_score,
@@ -222,6 +282,8 @@ class VoiceOnlyStorage:
                 """
                 CREATE TABLE IF NOT EXISTS voiceprints (
                     user_id TEXT PRIMARY KEY,
+                    appid TEXT NOT NULL DEFAULT '',
+                    order_id TEXT NOT NULL DEFAULT '',
                     embedding_json TEXT NOT NULL,
                     voiceprint_backend TEXT NOT NULL,
                     audio_filename TEXT NOT NULL,
@@ -233,6 +295,9 @@ class VoiceOnlyStorage:
                 CREATE TABLE IF NOT EXISTS enrollments (
                     id TEXT PRIMARY KEY,
                     user_id TEXT NOT NULL,
+                    appid TEXT NOT NULL DEFAULT '',
+                    order_id TEXT NOT NULL DEFAULT '',
+                    embedding_json TEXT,
                     enrolled INTEGER NOT NULL,
                     voiceprint_backend TEXT NOT NULL,
                     audio_filename TEXT NOT NULL,
@@ -244,6 +309,8 @@ class VoiceOnlyStorage:
                 CREATE TABLE IF NOT EXISTS verifications (
                     id TEXT PRIMARY KEY,
                     user_id TEXT NOT NULL,
+                    appid TEXT NOT NULL DEFAULT '',
+                    order_id TEXT NOT NULL DEFAULT '',
                     passed INTEGER NOT NULL,
                     voiceprint_match INTEGER NOT NULL DEFAULT 0,
                     voiceprint_score REAL,
@@ -256,6 +323,13 @@ class VoiceOnlyStorage:
                 );
                 """
             )
+            _ensure_sqlite_column(conn, "voiceprints", "appid", "TEXT NOT NULL DEFAULT ''")
+            _ensure_sqlite_column(conn, "voiceprints", "order_id", "TEXT NOT NULL DEFAULT ''")
+            _ensure_sqlite_column(conn, "enrollments", "appid", "TEXT NOT NULL DEFAULT ''")
+            _ensure_sqlite_column(conn, "enrollments", "order_id", "TEXT NOT NULL DEFAULT ''")
+            _ensure_sqlite_column(conn, "enrollments", "embedding_json", "TEXT")
+            _ensure_sqlite_column(conn, "verifications", "appid", "TEXT NOT NULL DEFAULT ''")
+            _ensure_sqlite_column(conn, "verifications", "order_id", "TEXT NOT NULL DEFAULT ''")
 
 
 class PostgresVoiceOnlyStorage:
@@ -275,6 +349,8 @@ class PostgresVoiceOnlyStorage:
     def save_voiceprint(
         self,
         user_id: str,
+        appid: str,
+        order_id: str,
         embedding: list[float],
         voiceprint_backend: str,
         audio_filename: str,
@@ -294,14 +370,16 @@ class PostgresVoiceOnlyStorage:
                 cur.execute(
                     f"""
                     INSERT INTO {self.schema}.voiceprint_templates (
-                        user_id, embedding, model_name, embedding_dim,
+                        user_id, appid, order_id, embedding, model_name, embedding_dim,
                         source_audio_uri, model_audio_uri, is_active
                     )
-                    VALUES (%s, %s::vector, %s, %s, %s, %s, true)
+                    VALUES (%s, %s, %s, %s::vector, %s, %s, %s, %s, true)
                     RETURNING id
                     """,
                     (
                         user_id,
+                        appid,
+                        order_id,
                         embedding_value,
                         voiceprint_backend,
                         len(embedding),
@@ -323,6 +401,8 @@ class PostgresVoiceOnlyStorage:
                     SELECT
                         id,
                         user_id,
+                        appid,
+                        order_id,
                         embedding::text AS embedding_text,
                         model_name,
                         embedding_dim,
@@ -357,7 +437,38 @@ class PostgresVoiceOnlyStorage:
                 cur.execute(
                     f"""
                     SELECT
+                        NULL AS template_id,
+                        id AS enrollment_id,
+                        user_id,
+                        1 - (embedding <=> %s::vector) AS voiceprint_score
+                    FROM {self.schema}.voiceprint_enrollments
+                    WHERE embedding IS NOT NULL
+                      AND user_id <> %s
+                    ORDER BY embedding <=> %s::vector
+                    LIMIT %s
+                    """,
+                    (embedding_value, exclude_user_id, embedding_value, top_k),
+                )
+                rows = cur.fetchall()
+
+        return [dict(row) for row in rows]
+
+    def find_similar_templates(
+        self,
+        embedding: list[float],
+        exclude_user_id: str,
+        top_k: int,
+    ) -> list[dict[str, Any]]:
+        from psycopg.rows import dict_row
+
+        embedding_value = _to_pgvector(embedding)
+        with self.pool.connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    f"""
+                    SELECT
                         id AS template_id,
+                        NULL AS enrollment_id,
                         user_id,
                         1 - (embedding <=> %s::vector) AS voiceprint_score
                     FROM {self.schema}.voiceprint_templates
@@ -376,21 +487,25 @@ class PostgresVoiceOnlyStorage:
         self,
         enrollment_id: str,
         user_id: str,
+        appid: str,
+        order_id: str,
+        embedding: list[float] | None,
         enrolled: bool,
         voiceprint_backend: str,
         audio_filename: str,
         model_audio_filename: str,
         reasons: list[str],
     ) -> None:
+        embedding_value = _to_pgvector(embedding) if embedding is not None else None
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     f"""
                     INSERT INTO {self.schema}.voiceprint_enrollments (
-                        id, user_id, template_id, enrolled, voiceprint_backend,
+                        id, user_id, appid, order_id, embedding, template_id, enrolled, voiceprint_backend,
                         source_audio_uri, model_audio_uri, reasons
                     )
-                    VALUES (%s, %s, (
+                    VALUES (%s, %s, %s, %s, %s::vector, (
                         SELECT id
                         FROM {self.schema}.voiceprint_templates
                         WHERE user_id = %s AND is_active = true
@@ -399,6 +514,9 @@ class PostgresVoiceOnlyStorage:
                     (
                         enrollment_id,
                         user_id,
+                        appid,
+                        order_id,
+                        embedding_value,
                         user_id,
                         enrolled,
                         voiceprint_backend,
@@ -413,6 +531,8 @@ class PostgresVoiceOnlyStorage:
         self,
         verification_id: str,
         user_id: str,
+        appid: str,
+        order_id: str,
         passed: bool,
         voiceprint_match: bool,
         voiceprint_score: float | None,
@@ -427,11 +547,11 @@ class PostgresVoiceOnlyStorage:
                 cur.execute(
                     f"""
                     INSERT INTO {self.schema}.voiceprint_verifications (
-                        id, user_id, template_id, passed, voiceprint_match,
+                        id, user_id, appid, order_id, template_id, passed, voiceprint_match,
                         voiceprint_score, voiceprint_threshold, voiceprint_backend,
                         source_audio_uri, model_audio_uri, reasons
                     )
-                    VALUES (%s, %s, (
+                    VALUES (%s, %s, %s, %s, (
                         SELECT id
                         FROM {self.schema}.voiceprint_templates
                         WHERE user_id = %s AND is_active = true
@@ -440,6 +560,8 @@ class PostgresVoiceOnlyStorage:
                     (
                         verification_id,
                         user_id,
+                        appid,
+                        order_id,
                         user_id,
                         passed,
                         voiceprint_match,
@@ -493,6 +615,12 @@ def _cosine_similarity(left: list[float], right: list[float]) -> float:
     if left_norm == 0 or right_norm == 0:
         return 0.0
     return dot / (left_norm * right_norm)
+
+
+def _ensure_sqlite_column(conn: sqlite3.Connection, table_name: str, column_name: str, definition: str) -> None:
+    columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table_name})")}
+    if column_name not in columns:
+        conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {definition}")
 
 
 def _validate_identifier(value: str) -> str:
